@@ -1,0 +1,15 @@
+name: Strategy proposal
+description: Propose a rule that can be tested in paper mode
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Entry conditions, skip rules and risks
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How would you test it against an existing strategy?
+    validations:
+      required: true

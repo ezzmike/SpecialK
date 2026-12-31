@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="222" viewBox="0 0 1100 222" role="img" aria-label="SpecialK">
+<rect width="1100" height="222" rx="20" fill="#0b1723"/>
+<g stroke="#173043" stroke-width="1"><path d="M620 48H1040M620 90H1040M620 132H1040M620 174H1040M662 25V197M746 25V197M830 25V197M914 25V197M998 25V197"/></g>
+<path d="M620 110H1040" stroke="#53748b" stroke-dasharray="4 6"/>
+<g fill="none" stroke-linejoin="round" stroke-width="4"><path d="M620 170H695V159H735V146H770V123H807V91H843V74H900V61H953V48H1040" stroke="#61e3bd"/><path d="M620 52H679V66H723V76H763V87H850V117H889V143H940V155H1002V177H1040" stroke="#839cfb"/></g>
+<g font-family="ui-monospace,monospace" font-size="16" fill="#9cb9cb"><text x="58" y="58" letter-spacing="3">BTC / 15 MIN</text><text x="58" y="176">Kalshi strategy runner</text></g>
+<text x="54" y="134" font-family="system-ui,sans-serif" font-size="74" font-weight="700" letter-spacing="-3" fill="#f4f8fb">Special<tspan fill="#61e3bd">K</tspan></text>
+</svg>

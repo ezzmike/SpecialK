@@ -1,0 +1,41 @@
+# Operator guide
+
+Use an account you control with no other writers. Keep your clock synchronized. Use a single host, one OS user and a consistent journal. Never share signing keys, account data, or journal files. Do not put keys in the project, CLI arguments, a pull request or a CI secret.
+
+## Demo first
+
+Create a [demo key](https://docs.kalshi.com/getting_started/demo_env) and store the unencrypted RSA PEM privately outside your checkout. Restrict file access to your OS user. Set the **key ID** and the **file path** in the terminal running SpecialK. No .env file is loaded.
+
+```sh
+export SPECIALK_DEMO_KEY_ID="your-demo-key-id"
+export SPECIALK_DEMO_KEY_FILE="$HOME/.config/specialk/demo.pem"
+```
+
+PowerShell
+
+```powershell
+$env:SPECIALK_DEMO_KEY_ID = "your-demo-key-id"
+$env:SPECIALK_DEMO_KEY_FILE = "$HOME\.config\specialk\demo.pem"
+```
+
+```sh
+specialk check --mode demo
+specialk run --mode demo --strategy paired --limit 35 --seconds 15
+specialk status --mode demo --sync
+```
+
+Demo availability and liquidity vary. If no matching two-sided market exists, wait. Never switch to live to bypass a demo failure.
+
+## Real funds
+
+Only proceed if you have verified the intended account, terms, fees, order lifecycle and recovery. Use separate production [API credentials](https://docs.kalshi.com/getting_started/api_keys) in `SPECIALK_LIVE_KEY_ID` and `SPECIALK_LIVE_KEY_FILE`. Run `specialk check --mode live` for signed reads only. A run uses the same flags as demo with `--mode live`. It requires typing the displayed mode and ticker in an interactive terminal. There is no unattended bypass.
+
+The runner checks subaccount 0 on the current market's exchange for resting orders, unsettled positions and available principal. This is a point-in-time check. Fees can exceed the displayed principal cap. There is no account-wide lock, cumulative loss limit, automatic hedge, liquidation or replenishment. Market data uses REST snapshots. A three-second response-time guard cannot establish the exchange's source freshness.
+
+## What happens on failure
+
+- Signed orders are [expiring post-only limits](https://docs.kalshi.com/api-reference/orders/create-order-v2). NO purchases use the complementary YES ask. Two legs are sent sequentially. The first leg may fill even if the second fails.
+- Ctrl+C during submission or the order wait requests cancellation of acknowledged orders. Cancellation can race a fill. Network or power loss may leave orders working until expiry. Confirm directly on Kalshi.
+- A missing acknowledgement blocks further signed entries in that mode. Review open orders and fills on the exchange, then use `specialk status --mode demo --sync --json` with the correct mode. This queries orders and never resubmits. Multiple pages, missing IDs or inconsistent results fail closed. Preserve the journal and investigate any unresolved discrepancy. Do not delete it to clear the block.
+- Signed status tracks order fills, including partial quantities. Display prices are limits. A closed run means order processing ended, not that positions have settled. Use the exchange for actual fees, inventory and final P&L.
+- The local lock prevents simultaneous runs in the same mode and user directory. Offline status is unavailable while that mode is locked. A lost journal or another host can bypass local duplicate protection.

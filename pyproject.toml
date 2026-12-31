@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "specialk-runner"
+version = "0.1.0"
+description = "A small, paper-first Kalshi strategy runner for the terminal"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["cryptography>=45,<50", "requests>=2.32.5,<3", "filelock>=3.20,<4"]
+keywords = ["kalshi", "paper-trading", "prediction-markets", "cli"]
+
+[project.urls]
+Repository = "https://github.com/ezzmike/SpecialK"
+Issues = "https://github.com/ezzmike/SpecialK/issues"
+
+[project.scripts]
+specialk = "specialk.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "ruff>=0.14,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/specialk"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "pyproject.toml", "LICENSE", "CHANGELOG.md"]
+
+[tool.ruff]
+line-length = 100
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

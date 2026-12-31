@@ -1,0 +1,255 @@
+import sys
+import time
+from decimal import Decimal
+from unittest.mock import Mock, patch
+
+import pytest
+
+from specialk import cli
+from specialk.api import Client, Rejected, payload
+from specialk.runner import Journal, begin, fresh, paper, refresh, submit
+from specialk.strategies import Market, plan
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+
+    def forbid(*args, **kwargs):
+        pytest.fail("Unexpected network access")
+
+    monkeypatch.setattr("requests.Session.request", forbid)
+
+
+@pytest.fixture
+def m():
+    now = time.time()
+    return Market("KXBTC15M-EXAMPLE", Decimal(53), Decimal(49), now - 10, now + 890, 2, now)
+
+
+@pytest.fixture
+def db(tmp_path):
+    j = Journal(tmp_path / "test.db")
+    yield j
+    j.db.close()
+
+
+@pytest.mark.parametrize(
+    "key,limit,bids",
+    [
+        ("paired", 44, {"yes": 44, "no": 44}),
+        ("paired", 49, {}),
+        ("favorite", 52, {"yes": 52}),
+        ("favorite", 51, {}),
+        ("underdog", 48, {"no": 48}),
+        ("underdog", 39, {}),
+    ],
+)
+def test_quotes(m, key, limit, bids):
+    assert plan(m, key, limit, 1, 100) == bids
+
+
+@pytest.mark.parametrize(
+    "limit,qty,cap", [(0, 1, 100), (50, 1, 100), (42, 0, 100), (44, 2, 175), (45, 1, -1)]
+)
+def test_budget(m, limit, qty, cap):
+    with pytest.raises(ValueError):
+        plan(m, "paired", limit, qty, cap)
+
+
+def test_payload(m):
+    body = payload(m, "no", 38, 2, "id", 1234)
+    assert body["side"] == "ask" and body["price"] == "0.6200"
+    assert body["count"] == "2.00" and body["post_only"] and body["expiration_time"] == 1234
+    assert body["exchange_index"] == 2 and body["cancel_order_on_pause"]
+
+
+def test_paper_cannot_sign(monkeypatch):
+    monkeypatch.setenv("SPECIALK_LIVE_KEY_FILE", "missing")
+    api = Client("paper")
+    assert not hasattr(api, "key")
+    for method, path in [
+        ("POST", "/markets"),
+        ("DELETE", "/portfolio/orders"),
+        ("GET", "/portfolio/balance"),
+    ]:
+        with pytest.raises(ValueError):
+            api.call(path, method=method)
+
+
+def test_cli(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["specialk", "preview", "--example"])
+    assert cli.main() == 0
+    assert "88c / 100c" in capsys.readouterr().out
+
+
+def test_key_separation(monkeypatch):
+    monkeypatch.delenv("SPECIALK_DEMO_KEY_ID", raising=False)
+    monkeypatch.setenv("SPECIALK_LIVE_KEY_ID", "test")
+    with pytest.raises(ValueError, match="DEMO_KEY"):
+        Client("demo")
+
+
+def claim(db, m, mode="demo"):
+    return begin(db, mode, m, "paired", {"yes": 44, "no": 44}, 1, int(time.time()) + 30)
+
+
+def test_restart(db, m):
+    claim(db, m)
+    with pytest.raises(ValueError):
+        claim(db, m)
+    claim(db, m, "paper")
+    assert len(db.rows("demo")) == 1
+
+
+def test_partial_submission(db, m):
+    r = claim(db, m)
+    api = Mock(mode="demo")
+    api.call.side_effect = [{"order_id": "abc"}, TimeoutError(), {"order_id": "abc"}]
+    with pytest.raises(TimeoutError):
+        submit(api, db, m, r)
+    assert [c.kwargs["method"] for c in api.call.call_args_list] == ["POST", "POST", "DELETE"]
+    assert db.rows("demo")[0]["orders"][1]["status"] == "unknown"
+    api.call.side_effect = None
+    api.call.return_value = {"orders": []}
+    with pytest.raises(ValueError):
+        refresh(api, db, r)
+    assert db.rows("demo")[0]["state"] == "active"
+
+
+def test_cancellation_race(db, m):
+    r = claim(db, m)
+    api = Mock(mode="demo")
+    api.call.side_effect = [{"order_id": "abc"}, Rejected(), {"order_id": "abc"}]
+    with pytest.raises(Rejected):
+        submit(api, db, m, r)
+    api.call.side_effect = None
+    api.call.return_value = {
+        "orders": [
+            dict(
+                order_id="abc",
+                ticker=m.ticker,
+                status="canceled",
+                client_order_id=r["orders"][0]["cid"],
+                fill_count_fp="0.50",
+                remaining_count_fp="0.00",
+            )
+        ]
+    }
+    refresh(api, db, r)
+    assert r["orders"][0]["filled"] == "0.50" and r["state"] == "closed"
+
+
+def test_paper_settlement(db, m):
+    r = claim(db, m, "paper")
+    api = Mock(mode="paper")
+    from dataclasses import replace
+
+    api.current.side_effect = [
+        replace(m, yes=44, no=58),
+        replace(m, yes=43, no=59),
+        KeyboardInterrupt(),
+    ]
+    with patch("time.sleep"), pytest.raises(KeyboardInterrupt):
+        paper(api, db, r)
+    assert api.current.call_count == 3 and r["state"] == "pending"
+    api.call.return_value = {"market": {"status": "finalized", "result": "yes"}}
+    refresh(api, db, r)
+    assert r["gross_cents"] == 56
+
+
+def test_stale(m):
+    with patch("time.time", return_value=m.observed + 4), pytest.raises(ValueError):
+        fresh(m, m.close - 1)
+
+
+def test_throttle():
+    c = Client("paper")
+    c.session.request = Mock(return_value=Mock(status_code=429))
+    with patch("time.sleep"), pytest.raises(RuntimeError):
+        c.current()
+    assert c.session.request.call_count == 4
+
+
+def test_signed_request(tmp_path, monkeypatch):
+    from base64 import b64decode
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    f = tmp_path / "dummy.pem"
+    f.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    monkeypatch.setenv("SPECIALK_DEMO_KEY_ID", "fake")
+    monkeypatch.setenv("SPECIALK_DEMO_KEY_FILE", str(f))
+    c = Client("demo")
+    c.session.request = Mock(return_value=Mock(status_code=200))
+    c.call("/portfolio/orders", params={"limit": 2})
+    args = c.session.request.call_args
+    assert args.args[1].startswith("https://external-api-read.demo.kalshi.co/")
+    h = args.kwargs["headers"]
+    msg = h["KALSHI-ACCESS-TIMESTAMP"] + "GET/trade-api/v2/portfolio/orders"
+    key.public_key().verify(
+        b64decode(h["KALSHI-ACCESS-SIGNATURE"]),
+        msg.encode(),
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        hashes.SHA256(),
+    )
+    c.session.request.return_value.status_code = 429
+    with pytest.raises(RuntimeError):
+        c.call("/portfolio/events/orders", method="POST", body={})
+    assert c.session.request.call_count == 2 and c.session.request.call_args.args[1].startswith(
+        "https://external-api.demo.kalshi.co/"
+    )
+
+
+def test_no_orders_without_terminal(monkeypatch, m):
+    fake = Mock(mode="live")
+    fake.current.return_value = m
+    monkeypatch.setattr(cli, "Client", lambda mode: fake)
+    monkeypatch.setattr(sys, "argv", ["specialk", "run", "--mode", "live"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert cli.main() == 1
+    fake.call.assert_not_called()
+    fake.preflight.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        [{"orders": [{}]}],
+        [{"orders": [], "cursor": "more"}],
+        [{"orders": []}, {"market_positions": [{"position_fp": "0.10"}]}],
+        [{"orders": []}, {"market_positions": []}, {"balance_dollars": "0.87"}],
+    ],
+)
+def test_preflight_blocks(m, response):
+    c = Client("paper")
+    c.call = Mock(side_effect=response)
+    with pytest.raises(ValueError):
+        c.preflight(m, 88)
+
+
+def test_inconsistent_acknowledgment(db, m):
+    r = claim(db, m)
+    c = Mock(mode="demo")
+    c.call.return_value = {"order_id": "wrong", "client_order_id": "other"}
+    with pytest.raises(ValueError):
+        submit(c, db, m, r)
+    assert c.call.call_count == 1 and db.rows("demo")[0]["orders"][0]["status"] == "unknown"
+
+
+def test_missing_response_does_not_cause_second_order(m, db):
+    r = claim(db, m)
+    c = Mock(mode="demo")
+    c.call.side_effect = TimeoutError()
+    with pytest.raises(TimeoutError):
+        submit(c, db, m, r)
+    assert c.call.call_count == 1
+    assert db.rows("demo")[0]["orders"][1]["status"] == "planned"
