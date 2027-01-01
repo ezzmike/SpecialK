@@ -34,6 +34,16 @@ def db(tmp_path):
     j.db.close()
 
 
+def test_status_orders_runs_by_start_after_an_older_run_is_updated(db):
+    older = {"mode": "paper", "ticker": "OLD", "started": 10}
+    newer = {"mode": "paper", "ticker": "NEW", "started": 20}
+    db.save(older, new=True)
+    db.save(newer, new=True)
+    db.save({**older, "state": "closed"})
+
+    assert [run["ticker"] for run in db.rows("paper")] == ["NEW", "OLD"]
+
+
 @pytest.mark.parametrize(
     "key,limit,bids",
     [
@@ -153,9 +163,33 @@ def test_paper_settlement(db, m):
     with patch("time.sleep"), pytest.raises(KeyboardInterrupt):
         paper(api, db, r)
     assert api.current.call_count == 3 and r["state"] == "pending"
+    stored = db.rows("paper")[0]
+    assert [o["status"] for o in stored["orders"]] == ["simulated", "interrupted"]
     api.call.return_value = {"market": {"status": "finalized", "result": "yes"}}
-    refresh(api, db, r)
-    assert r["gross_cents"] == 56
+    refresh(api, db, stored)
+    assert db.rows("paper")[0]["gross_cents"] == 56
+
+
+def test_paper_read_failure_interrupts_open_orders(db, m):
+    r = claim(db, m, "paper")
+    api = Mock()
+    api.current.side_effect = TimeoutError()
+    with patch("time.sleep"), pytest.raises(TimeoutError):
+        paper(api, db, r)
+    stored = db.rows("paper")[0]
+    assert stored["state"] == "closed"
+    assert [o["status"] for o in stored["orders"]] == ["interrupted", "interrupted"]
+
+
+def test_paper_expiry_marks_orders_unfilled(db, m):
+    r = claim(db, m, "paper")
+    api = Mock()
+    with patch("time.time", return_value=r["expiry"]):
+        paper(api, db, r)
+    stored = db.rows("paper")[0]
+    assert stored["state"] == "closed"
+    assert [o["status"] for o in stored["orders"]] == ["unfilled", "unfilled"]
+    api.current.assert_not_called()
 
 
 def test_stale(m):

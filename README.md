@@ -44,7 +44,7 @@ Directional strategies skip bids above the limit. All three hold filled inventor
 
 - **Size** — `--quantity` is whole contracts per side. `--cap` is total bid principal in cents per market, **excluding fees**. One-sided fills can lose their entire cost.
 - **Timing** — `--seconds` sets the order lifetime from 5 to 300 seconds. The first decision is immediate. `--markets 4` watches four windows in paper, including skips. A window too close to expiry is skipped.
-- **Results** — `specialk status --sync` checks for finalized paper outcomes. Add `--json` to export the journal for that mode. Paper uses a strict ask crossing on sampled snapshots, assumes full size and reports gross cents. It does not model queues, fees, depth or missed price moves.
+- **Results** — `specialk status --sync` checks for finalized paper outcomes. Status lists the 20 most recently started runs first. Add `--json` to export all runs for that mode in the same order. Paper uses a strict ask crossing on sampled snapshots, assumes full size and reports gross cents. It does not model queues, fees, depth or missed price moves.
 - **Persistence** — each mode has a local lock and claims each ticker once, including strategy skips. The journal lives at `~/.specialk/journal.sqlite3`. Keep it private.
 
 ## Demo and live
