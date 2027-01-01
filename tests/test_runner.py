@@ -251,7 +251,7 @@ def test_paper_settlement(db, m):
     assert api.current.call_count == 3 and r["state"] == "pending"
     stored = db.rows("paper")[0]
     assert [o["status"] for o in stored["orders"]] == ["simulated", "interrupted"]
-    api.call.return_value = {"market": {"status": "finalized", "result": "yes"}}
+    api.settlement_market.return_value = {"status": "finalized", "result": "yes"}
     refresh(api, db, stored)
     assert db.rows("paper")[0]["gross_cents"] == 56
 
@@ -499,3 +499,50 @@ def test_status_requires_directory_owned_by_current_user(monkeypatch, tmp_path):
 
     assert cli.main() == 1
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (400, {}, "rejected"),
+        (401, {}, "rejected"),
+        (403, {"error": {"code": "permission_denied"}}, "rejected"),
+        (404, {"error": {"code": "market_not_found"}}, "rejected"),
+        (410, {"error": {"code": "deprecated_v1_order_endpoint"}}, "rejected"),
+        (429, {"error": {"code": "too_many_requests"}}, "rejected"),
+        (409, {"error": {"code": "market_inactive"}}, "rejected"),
+        (409, {"error": {"code": "order_already_exists"}}, "unknown"),
+        (409, {"error": {"code": "order_in_progress"}}, "unknown"),
+        (409, {"error": {"code": "unrecognized"}}, "unknown"),
+        (429, {}, "unknown"),
+        (429, None, "unknown"),
+        (408, {}, "unknown"),
+        (503, {"error": {"code": "service_unavailable"}}, "unknown"),
+    ],
+)
+def test_create_failure_persists_outcome(db, m, status, body, expected):
+    api = Client("paper")
+    api.mode, api.key, api.key_id = "demo", Mock(), "fake"
+    api.key.sign.return_value = b"fake"
+    response = Mock(status_code=status)
+    if body is None:
+        response.json.side_effect = ValueError("invalid JSON")
+    else:
+        response.json.return_value = body
+    api.session.request = Mock(return_value=response)
+    run = claim(db, m)
+    with pytest.raises(RuntimeError):
+        submit(api, db, m, run)
+    assert api.session.request.call_count == 1
+    stored = db.rows("demo")[0]
+    assert stored["orders"][0]["status"] == expected
+
+    # On restart a definite rejection can close without a matching exchange order.
+    api.call = Mock(return_value={"orders": []})
+    if expected == "rejected":
+        refresh(api, db, stored)
+        assert db.rows("demo")[0]["state"] == "closed"
+    else:
+        with pytest.raises(ValueError, match="unavailable"):
+            refresh(api, db, stored)
+        assert db.rows("demo")[0]["state"] == "active"

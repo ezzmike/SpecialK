@@ -111,6 +111,30 @@ def paper(api, db, r):
         db.save(r)
 
 
+def _orders_for_run(api, r):
+    scope = dict(ticker=r["ticker"], exchange_index=r["exchange"], subaccount=0)
+    live = api.call("/portfolio/orders", params=scope)
+    if live.get("cursor"):
+        raise ValueError("Incomplete order list")
+    orders = list(live["orders"])
+    needed = {o["cid"] for o in r["orders"] if o["status"] not in ("planned", "unsent", "rejected")}
+    if needed.difference(x.get("client_order_id") for x in orders):
+        archived = api.call("/historical/orders", params=dict(ticker=r["ticker"], subaccount=0))
+        if archived.get("cursor"):
+            raise ValueError("Incomplete historical order list")
+        # Historical orders cannot be filtered by shard in the request.
+        for x in archived["orders"]:
+            if x.get("client_order_id") in needed:
+                if (
+                    x.get("exchange_index") != r["exchange"]
+                    or x.get("subaccount_number") not in (None, 0)
+                    or x["status"] not in ("executed", "canceled")
+                ):
+                    raise ValueError("Historical order scope or status mismatch")
+                orders.append(x)
+    return orders
+
+
 def refresh(api, db, r):
     if r["mode"] == "paper":
         if r["state"] == "active":
@@ -122,7 +146,7 @@ def refresh(api, db, r):
             )
             db.save(r)
         if r["state"] == "pending":
-            m = api.call("/markets/" + r["ticker"])["market"]
+            m = api.settlement_market(r["ticker"])
             if m["status"] == "finalized" and m["result"] in ("yes", "no"):
                 pnl = sum(
                     int(o["filled"]) * (100 * (m["result"] == o["side"]) - o["price"])
@@ -131,17 +155,14 @@ def refresh(api, db, r):
                 r.update(state="closed", gross_cents=pnl, result=m["result"])
                 db.save(r)
         return
-    scope = dict(ticker=r["ticker"], exchange_index=r["exchange"], subaccount=0)
-    data = api.call("/portfolio/orders", params=scope)
-    if data.get("cursor"):
-        raise ValueError("Incomplete order list")
+    orders = _orders_for_run(api, r)
     for o in r["orders"]:
         if o["status"] == "planned":
             o["status"] = "unsent"
             continue
         if o["status"] in ("unsent", "rejected"):
             continue
-        match = [x for x in data["orders"] if x.get("client_order_id") == o["cid"]]
+        match = [x for x in orders if x.get("client_order_id") == o["cid"]]
         if len(match) != 1:
             raise ValueError("Order state unavailable. Inspect account and sync again.")
         x = match[0]

@@ -35,8 +35,38 @@ class Rejected(RuntimeError):
     """Definitive validation rejection of an individual new order."""
 
 
+def _create_rejected(response):
+    if response.status_code in (400, 401, 403, 404, 410):
+        return True
+    if response.status_code not in (409, 429):
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return False
+    code = error.get("code")
+    if response.status_code == 429:
+        return code == "too_many_requests"
+    # An existing or in-progress client order can still have fills.
+    return code in (
+        "market_inactive",
+        "trading_is_paused",
+        "exchange_is_paused",
+        "fill_or_kill_insufficient_resting_volume",
+        "DECREASE_POSITION_ONLY",
+        "TRADING_BLOCKED",
+    )
+
+
 class RateLimited(RuntimeError):
     pass
+
+
+class MarketNotFound(RuntimeError):
+    """The live market lookup returned HTTP 404."""
 
 
 class Client:
@@ -60,7 +90,7 @@ class Client:
                 raise ValueError("RSA key required")
 
     def call(self, path, *, method="GET", params=None, body=None):
-        public = path == "/markets" or path.startswith("/markets/")
+        public = path == "/markets" or path.startswith(("/markets/", "/historical/markets/"))
         if self.mode == "paper" and (not public or method != "GET"):
             raise ValueError("Paper mode is public read-only")
         host = "external-api-read" if method == "GET" else "external-api"
@@ -89,13 +119,24 @@ class Client:
             timeout=4,
             allow_redirects=False,
         )
+        if r.status_code == 404 and method == "GET" and path.startswith("/markets/"):
+            raise MarketNotFound("Market unavailable on the live endpoint")
         if r.status_code == 429 and method == "GET":
             raise RateLimited("Read throttled")
-        if method == "POST" and r.status_code == 400:
-            raise Rejected("Order rejected by Kalshi (400)")
+        if method == "POST" and path == "/portfolio/events/orders" and _create_rejected(r):
+            raise Rejected(f"Order rejected by Kalshi ({r.status_code})")
         if r.status_code not in (200, 201):
             raise RuntimeError(f"Kalshi HTTP {r.status_code} on {method} {path}. No retry.")
         return r.json()
+
+    def settlement_market(self, ticker):
+        try:
+            row = self.call("/markets/" + ticker)["market"]
+        except MarketNotFound:
+            row = self.call("/historical/markets/" + ticker)["market"]
+        if row["ticker"] != ticker:
+            raise ValueError("Settlement market ticker mismatch")
+        return row
 
     def current(self):
         for delay in (0, 1, 2, 4):
