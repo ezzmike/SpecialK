@@ -27,7 +27,21 @@ dev = ["pytest>=8.4,<10", "ruff>=0.14,<1"]
 packages = ["src/specialk"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", ".github/scripts/dependency_policy.py", "README.md", "pyproject.toml", "LICENSE", "CHANGELOG.md"]
+include = [
+    "src",
+    "tests",
+    ".github/scripts/dependency_policy.py",
+    ".github/banner.svg",
+    "README.md",
+    "OPERATIONS.md",
+    "CONTRIBUTING.md",
+    "RELEASING.md",
+    "SECURITY.md",
+    "pyproject.toml",
+    "uv.lock",
+    "LICENSE",
+    "CHANGELOG.md",
+]
 
 [tool.ruff]
 line-length = 100
