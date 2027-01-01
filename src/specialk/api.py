@@ -109,9 +109,11 @@ class Client:
     def _snapshot(self):
         started = time.time()
         rows = self.call("/markets", params=dict(series_ticker="KXBTC15M", status="open", limit=5))
-        if len(rows["markets"]) != 1 or rows.get("cursor"):
+        # The open filter can include a previous window reported as closed at read time.
+        active = [row for row in rows["markets"] if row["status"] == "active"]
+        if len(active) != 1 or rows.get("cursor"):
             raise ValueError("Expected one open BTC window")
-        market = Market.parse(rows["markets"][0], started)
+        market = Market.parse(active[0], started)
         if not 0 <= time.time() - started <= 3:
             raise ValueError("Slow market response")
         return market
