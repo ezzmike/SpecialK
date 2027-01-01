@@ -9,6 +9,9 @@ from decimal import Decimal
 
 from .api import Rejected, payload
 
+# Missing state must block further signed entries until reconciliation succeeds.
+_UNRESOLVED = "json_extract(data, '$.state') IS NOT 'closed'"
+
 
 class Journal:
     def __init__(self, path):
@@ -16,13 +19,31 @@ class Journal:
         self.db.execute("""CREATE TABLE IF NOT EXISTS runs(
             mode TEXT, ticker TEXT, data TEXT NOT NULL, PRIMARY KEY(mode,ticker))""")
 
-    def rows(self, mode):
+        self.db.execute("""CREATE INDEX IF NOT EXISTS runs_by_start
+            ON runs(mode, json_extract(data, '$.started'))""")
+        self.db.execute(f"""CREATE INDEX IF NOT EXISTS unresolved_by_start
+            ON runs(mode, json_extract(data, '$.started')) WHERE {_UNRESOLVED}""")
+
+    def blocks_claim(self, mode, ticker):
+        if self.db.execute(
+            "SELECT 1 FROM runs WHERE mode=? AND ticker=?", (mode, ticker)
+        ).fetchone():
+            return True
+        if mode == "paper":
+            return False
+        outstanding = self.db.execute(
+            f"SELECT 1 FROM runs WHERE mode=? AND {_UNRESOLVED} LIMIT 1", (mode,)
+        )
+        return outstanding.fetchone() is not None
+
+    def rows(self, mode, *, limit=-1, outstanding_only=False):
+        state_filter = f" AND {_UNRESOLVED}" if outstanding_only else ""
         return [
             json.loads(x[0])
             for x in self.db.execute(
-                """SELECT data FROM runs WHERE mode=?
-                   ORDER BY json_extract(data, '$.started') DESC, rowid DESC""",
-                (mode,),
+                f"""SELECT data FROM runs WHERE mode=?{state_filter}
+                    ORDER BY json_extract(data, '$.started') DESC, rowid DESC LIMIT ?""",
+                (mode, limit),
             )
         ]
 
@@ -41,10 +62,7 @@ def fresh(m, expiry):
 
 
 def begin(db, mode, m, name, bids, qty, expiry):
-    if any(
-        r["ticker"] == m.ticker or (mode != "paper" and r["state"] != "closed")
-        for r in db.rows(mode)
-    ):
+    if db.blocks_claim(mode, m.ticker):
         raise ValueError("Duplicate window or unresolved submission. Check status --sync.")
     run = dict(
         mode=mode,
