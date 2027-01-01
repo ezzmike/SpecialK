@@ -44,10 +44,16 @@ class Market:
         return cls(ticker, yes, no, opened, close, exchange, now)
 
 
+def validate_limit(strategy, limit):
+    if type(limit) is not int or not 1 <= limit <= 99:
+        raise ValueError("Use a 1-99 cent limit")
+    if strategy == "paired" and limit >= 50:
+        raise ValueError("Paired bids must be below 50 cents")
+
+
 def paired(m, limit):
     """Bid the same price on YES and NO if both are passive."""
-    if limit >= 50:
-        raise ValueError("Paired bids must be below 50 cents")
+    validate_limit("paired", limit)
     return {"yes": limit, "no": limit} if limit < min(m.yes, m.no) else {}
 
 
@@ -68,9 +74,14 @@ def underdog(m, limit):
 STRATEGIES = {"paired": (paired, 44), "favorite": (favorite, 80), "underdog": (underdog, 45)}
 
 
+def validate_quote_options(strategy, limit, qty, cap):
+    validate_limit(strategy, limit)
+    if any(type(x) is not int or x <= 0 for x in (qty, cap)):
+        raise ValueError("Use positive integers for quantity and cap")
+
+
 def plan(m, strategy, limit, qty, cap):
-    if any(type(x) is not int or x <= 0 for x in (limit, qty, cap)) or limit > 99:
-        raise ValueError("Use positive integers and a 1-99 cent limit")
+    validate_quote_options(strategy, limit, qty, cap)
     bids = STRATEGIES[strategy][0](m, limit)
     if any(
         side not in ("yes", "no")

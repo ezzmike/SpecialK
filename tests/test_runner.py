@@ -93,6 +93,33 @@ def test_cli(monkeypatch, capsys):
     assert "88c / 100c" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        (["preview", "--quantity", "0"], "positive integers"),
+        (["preview", "--strategy", "favorite", "--limit", "100"], "1-99"),
+        (["run", "--mode", "live", "--limit", "50"], "below 50"),
+        (["run", "--cap", "-1"], "positive integers"),
+        (["run", "--seconds", "0"], "5–300"),
+        (["run", "--mode", "demo", "--markets", "2"], "one market"),
+    ],
+)
+def test_invalid_arguments_fail_before_opening_client_or_journal(
+    monkeypatch, capsys, args, message
+):
+    client = Mock()
+    monkeypatch.setattr(cli, "Client", client)
+    monkeypatch.setattr(sys, "argv", ["specialk", *args])
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    client.assert_not_called()
+    assert list(cli.HOME.iterdir()) == []
+
+
 def test_key_separation(monkeypatch):
     monkeypatch.delenv("SPECIALK_DEMO_KEY_ID", raising=False)
     monkeypatch.setenv("SPECIALK_LIVE_KEY_ID", "test")
