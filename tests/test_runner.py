@@ -1,3 +1,5 @@
+import os
+import stat
 import sys
 import time
 from decimal import Decimal
@@ -314,3 +316,39 @@ def test_missing_response_does_not_cause_second_order(m, db):
         submit(c, db, m, r)
     assert c.call.call_count == 1
     assert db.rows("demo")[0]["orders"][1]["status"] == "planned"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permissions")
+def test_status_creates_private_journal_directory(monkeypatch, tmp_path):
+    directory = tmp_path / ".specialk"
+    monkeypatch.setattr(cli, "HOME", directory)
+    monkeypatch.setattr(sys, "argv", ["specialk", "status"])
+
+    assert cli.main() == 0
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permissions")
+def test_status_checks_existing_directory_before_opening_journal(monkeypatch, tmp_path, capsys):
+    directory = tmp_path / ".specialk"
+    directory.mkdir()
+    directory.chmod(0o750)
+    monkeypatch.setattr(cli, "HOME", directory)
+    monkeypatch.setattr(sys, "argv", ["specialk", "status"])
+
+    assert cli.main() == 1
+    assert "owner-only" in capsys.readouterr().err
+    assert list(directory.iterdir()) == []
+
+    directory.chmod(0o700)
+    assert cli.main() == 0
+    assert (directory / "journal.sqlite3").is_file()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory ownership")
+def test_status_requires_directory_owned_by_current_user(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli.os, "geteuid", lambda: tmp_path.stat().st_uid + 1)
+    monkeypatch.setattr(sys, "argv", ["specialk", "status"])
+
+    assert cli.main() == 1
+    assert list(tmp_path.iterdir()) == []

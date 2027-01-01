@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 import time
 from decimal import Decimal
@@ -15,6 +16,14 @@ from .runner import Journal, begin, fresh, paper, refresh, submit
 from .strategies import STRATEGIES, Market, plan, validate_quote_options
 
 HOME = Path.home() / ".specialk"
+
+
+def prepare_journal_directory():
+    HOME.mkdir(mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        directory = HOME.stat()
+        if directory.st_uid != os.geteuid() or directory.st_mode & 0o077:
+            raise ValueError("Use an owner-only ~/.specialk directory. See the operator guide.")
 
 
 def parser():
@@ -163,7 +172,7 @@ def main():
                 else Client("paper").current(),
             )
         else:
-            HOME.mkdir(mode=0o700, exist_ok=True)
+            prepare_journal_directory()
             with FileLock(str(HOME / (a.mode + ".lock")), timeout=0):
                 db = Journal(HOME / "journal.sqlite3")
                 try:
