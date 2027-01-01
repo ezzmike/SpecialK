@@ -2,6 +2,10 @@
 
 Use an account you control with no other writers. Keep your clock synchronized. Use a single host, one OS user and a consistent journal. Never share signing keys, account data, or journal files. Do not put keys in the project, CLI arguments, a pull request or a CI secret.
 
+## Local journal permissions
+
+On macOS and Linux, SpecialK creates `~/.specialk` with mode `0700`. Before opening the journal for a run or status command, it checks that the directory belongs to the current user and that its group and other permission bits are clear. If a directory you own has broader permissions, run `chmod 700 ~/.specialk` before retrying. On Windows, use your user profile's filesystem access controls to keep the directory private.
+
 ## Demo first
 
 Create a [demo key](https://docs.kalshi.com/getting_started/demo_env) and store the unencrypted RSA PEM privately outside your checkout. Restrict file access to your OS user. Set the **key ID** and the **file path** in the terminal running SpecialK. No .env file is loaded.
