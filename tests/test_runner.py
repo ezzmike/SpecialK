@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 import sys
@@ -44,6 +45,62 @@ def test_status_orders_runs_by_start_after_an_older_run_is_updated(db):
     db.save({**older, "state": "closed"})
 
     assert [run["ticker"] for run in db.rows("paper")] == ["NEW", "OLD"]
+
+
+def test_status_syncs_older_runs_beyond_text_display(tmp_path, monkeypatch, capsys):
+    db = Journal(tmp_path / "journal.sqlite3")
+    for i in range(21):
+        db.save(
+            dict(
+                mode="paper",
+                ticker=f"EXAMPLE-{i}",
+                started=i,
+                state="active" if i == 0 else "closed",
+                strategy="paired",
+                orders=[],
+            ),
+            new=True,
+        )
+    db.db.close()
+
+    monkeypatch.setattr(sys, "argv", ["specialk", "status", "--sync"])
+    with patch("time.sleep") as sleep:
+        assert cli.main() == 0
+    sleep.assert_called_once()
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in lines] == [f"EXAMPLE-{i}" for i in range(20, 0, -1)]
+
+    monkeypatch.setattr(sys, "argv", ["specialk", "status", "--json"])
+    assert cli.main() == 0
+    runs = json.loads(capsys.readouterr().out)
+    assert len(runs) == 21
+    assert runs[-1]["ticker"] == "EXAMPLE-0" and runs[-1]["state"] == "closed"
+
+
+@pytest.mark.parametrize("runs", [[], [{"mode": "demo", "ticker": "OLD", "state": "closed"}]])
+def test_signed_sync_without_outstanding_runs_needs_no_client(runs, tmp_path, monkeypatch, capsys):
+    db = Journal(tmp_path / "journal.sqlite3")
+    for run in runs:
+        db.save(run, new=True)
+    db.db.close()
+
+    monkeypatch.setattr(sys, "argv", ["specialk", "status", "--mode", "demo", "--sync", "--json"])
+    with patch.object(cli, "Client", side_effect=AssertionError("Unexpected client creation")):
+        assert cli.main() == 0
+    assert json.loads(capsys.readouterr().out) == runs
+
+
+def test_claim_checks_mode_ticker_and_outstanding_state(db, m):
+    old = {"ticker": "OLD", "mode": "demo", "started": 1}
+    db.save(old, new=True)
+    with pytest.raises(ValueError, match="unresolved"):
+        claim(db, m)
+    db.save({**old, "state": "closed"})
+    claim(db, m)
+    db.save({**old, "mode": "paper", "state": "active"}, new=True)
+    claim(db, m, "paper")
+    with pytest.raises(ValueError, match="Duplicate"):
+        claim(db, m, "paper")
 
 
 @pytest.mark.parametrize(

@@ -179,19 +179,18 @@ def main():
                     if a.command == "run":
                         run(a, db)
                     else:
-                        rows = db.rows(a.mode)
-                        if a.sync:
+                        if a.sync and (outstanding := db.rows(a.mode, outstanding_only=True)):
                             api = Client(a.mode)
-                            for r in rows:
-                                if r["state"] != "closed":
-                                    refresh(api, db, r)
-                                    time.sleep(0.25)
+                            for r in outstanding:
+                                refresh(api, db, r)
+                                time.sleep(0.25)
+                        rows = db.rows(a.mode, limit=-1 if a.json else 20)
                         if a.json:
                             print(json.dumps(rows, indent=2))
                         elif not rows:
                             print("No local runs for this mode.")
                         else:
-                            for r in rows[:20]:
+                            for r in rows:
                                 display(r)
                 finally:
                     db.db.close()
