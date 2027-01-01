@@ -34,6 +34,7 @@ The runner checks subaccount 0 on the current market's exchange for resting orde
 
 ## What happens on failure
 
+- If Ctrl+C or a quote-read error interrupts a paper run, the journal marks its outstanding orders as `interrupted`. Fills already observed still count toward settlement when you run `specialk status --sync`.
 - Signed orders are [expiring post-only limits](https://docs.kalshi.com/api-reference/orders/create-order-v2). NO purchases use the complementary YES ask. Two legs are sent sequentially. The first leg may fill even if the second fails.
 - Ctrl+C during submission or the order wait requests cancellation of acknowledged orders. Cancellation can race a fill. Network or power loss may leave orders working until expiry. Confirm directly on Kalshi.
 - A missing acknowledgement blocks further signed entries in that mode. Review open orders and fills on the exchange, then use `specialk status --mode demo --sync --json` with the correct mode. This queries orders and never resubmits. Multiple pages, missing IDs or inconsistent results fail closed. Preserve the journal and investigate any unresolved discrepancy. Do not delete it to clear the block.
