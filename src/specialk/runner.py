@@ -20,7 +20,9 @@ class Journal:
         return [
             json.loads(x[0])
             for x in self.db.execute(
-                "SELECT data FROM runs WHERE mode=? ORDER BY rowid DESC", (mode,)
+                """SELECT data FROM runs WHERE mode=?
+                   ORDER BY json_extract(data, '$.started') DESC, rowid DESC""",
+                (mode,),
             )
         ]
 
@@ -64,6 +66,7 @@ def begin(db, mode, m, name, bids, qty, expiry):
 
 
 def paper(api, db, r):
+    remaining_status = "interrupted"
     try:
         while time.time() < r["expiry"]:
             time.sleep(1)
@@ -79,10 +82,11 @@ def paper(api, db, r):
                     print("Simulated fill", o["side"], o["price"], flush=True)
             if all(o["status"] == "simulated" for o in r["orders"]):
                 break
+        remaining_status = "unfilled"
     finally:
         for o in r["orders"]:
             if o["status"] == "planned":
-                o["status"] = "unfilled"
+                o["status"] = remaining_status
         r["state"] = "pending" if any(o["status"] == "simulated" for o in r["orders"]) else "closed"
         db.save(r)
 
