@@ -12,7 +12,7 @@ from filelock import FileLock, Timeout
 
 from .api import Client
 from .runner import Journal, begin, fresh, paper, refresh, submit
-from .strategies import STRATEGIES, Market, plan
+from .strategies import STRATEGIES, Market, plan, validate_quote_options
 
 HOME = Path.home() / ".specialk"
 
@@ -59,8 +59,7 @@ def parser():
 
 
 def decision(a, m):
-    limit = STRATEGIES[a.strategy][1] if a.limit is None else a.limit
-    bids = plan(m, a.strategy, limit, a.quantity, a.cap)
+    bids = plan(m, a.strategy, a.limit, a.quantity, a.cap)
     amount = sum(bids.values()) * a.quantity
     quote = "   ".join(f"{side.upper()} {a.quantity} x {price}c" for side, price in bids.items())
     print(f"{m.ticker}   {a.strategy}   asks YES {m.yes.normalize():f}c / NO {m.no.normalize():f}c")
@@ -80,8 +79,6 @@ def display(r):
 
 
 def run(a, db):
-    if not 5 <= a.seconds <= 300 or a.markets < 1 or (a.mode != "paper" and a.markets != 1):
-        raise ValueError("Choose 5–300 seconds, positive markets, one market for signed orders")
     api = Client(a.mode)
     previous = None
     print(f"SpecialK   {a.mode.upper()}   KXBTC15M   {a.markets} window(s)")
@@ -128,7 +125,23 @@ def run(a, db):
 
 
 def main():
-    a = parser().parse_args()
+    command_line = parser()
+    a = command_line.parse_args()
+    if a.command in ("preview", "run"):
+        if a.limit is None:
+            a.limit = STRATEGIES[a.strategy][1]
+        try:
+            validate_quote_options(a.strategy, a.limit, a.quantity, a.cap)
+        except ValueError as exc:
+            command_line.error(str(exc))
+    if a.command == "run":
+        if not 5 <= a.seconds <= 300:
+            command_line.error("--seconds must be in the range 5–300")
+        if a.markets < 1 or (a.mode != "paper" and a.markets != 1):
+            command_line.error(
+                "Choose positive --markets in paper mode and one market in signed modes"
+            )
+
     try:
         if a.command == "strategies":
             for n, (fn, price) in STRATEGIES.items():
