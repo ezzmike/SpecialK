@@ -87,6 +87,15 @@ def display(r):
     print(f"{r['ticker']}   {r['strategy']}   {r['state']}   {orders}{gross}")
 
 
+def skip_if_too_late(a, db, market):
+    now = time.time()
+    if now + a.seconds + 2 < market.close:
+        return False
+    begin(db, a.mode, market, a.strategy, {}, a.quantity, int(now))
+    print("SKIP   too little time to close")
+    return True
+
+
 def run(a, db):
     api = Client(a.mode)
     previous = None
@@ -100,10 +109,9 @@ def run(a, db):
         previous = m
         bids, cost = decision(a, m)
         if not bids:
-            skipped = begin(db, a.mode, m, a.strategy, {}, a.quantity, int(time.time()))
-            skipped["state"] = "closed"
-            skipped["decision"] = "skip"
-            db.save(skipped)
+            begin(db, a.mode, m, a.strategy, {}, a.quantity, int(time.time()))
+            continue
+        if skip_if_too_late(a, db, m):
             continue
         if a.mode != "paper":
             print(
@@ -115,14 +123,15 @@ def run(a, db):
                 or input(f"Type {expected} to submit for {a.seconds}s > ") != expected
             ):
                 raise ValueError("Not confirmed")
+            if skip_if_too_late(a, db, m):
+                continue
             api.preflight(m, cost)
             current = api.current()
             if current.ticker != m.ticker or decision(a, current)[0] != bids:
                 raise ValueError("Market or planned prices changed. Review again.")
             m = current
-        if time.time() + a.seconds + 2 >= m.close:
-            print("SKIP   too little time to close")
-            continue
+            if skip_if_too_late(a, db, m):
+                continue
         expiry = int(time.time()) + a.seconds
         fresh(m, expiry)
         r = begin(db, a.mode, m, a.strategy, bids, a.quantity, expiry)
@@ -205,9 +214,9 @@ def main():
             else type(exc).__name__
         )
         print("Stopped.", msg, file=sys.stderr)
-        if getattr(a, "mode", "paper") != "paper":
+        if a.command == "run" and a.mode != "paper":
             print(
-                "Check the exchange and run specialk status --mode "
+                "If an order may have been submitted, check the exchange and run specialk status --mode "
                 + a.mode
                 + " --sync before retrying.",
                 file=sys.stderr,

@@ -75,6 +75,8 @@ def begin(db, mode, m, name, bids, qty, expiry):
         orders=[],
         started=time.time(),
     )
+    if not bids:
+        run.update(state="closed", decision="skip")
     for side, price in bids.items():
         run["orders"].append(
             dict(side=side, price=price, cid=str(uuid.uuid4()), filled="0", status="planned")

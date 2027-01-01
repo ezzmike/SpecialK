@@ -283,6 +283,35 @@ def test_stale(m):
         fresh(m, m.close - 1)
 
 
+@pytest.mark.parametrize(
+    ("statuses", "cursor", "valid"),
+    [
+        (["closed", "active"], "", True),
+        (["closed"], "", False),
+        (["active", "active"], "", False),
+        (["closed", "active"], "more", False),
+    ],
+)
+def test_snapshot_during_window_rollover(statuses, cursor, valid):
+    window = dict(
+        ticker="KXBTC15M-CURRENT",
+        open_time="2026-01-01T00:00:00Z",
+        close_time="2026-01-01T00:15:00Z",
+        yes_ask_dollars="0.53",
+        no_ask_dollars="0.49",
+        exchange_index=2,
+    )
+    rows = [dict(window, status=status) for status in statuses]
+    api = Client("paper")
+    api.call = Mock(return_value={"markets": rows, "cursor": cursor})
+    with patch("time.time", return_value=1767225601):
+        if valid:
+            assert api.current().ticker == "KXBTC15M-CURRENT"
+        else:
+            with pytest.raises(ValueError):
+                api.current()
+
+
 def test_throttle():
     c = Client("paper")
     c.session.request = Mock(return_value=Mock(status_code=429))
@@ -327,6 +356,67 @@ def test_signed_request(tmp_path, monkeypatch):
     assert c.session.request.call_count == 2 and c.session.request.call_args.args[1].startswith(
         "https://external-api.demo.kalshi.co/"
     )
+
+
+@pytest.mark.parametrize(
+    "mode,late_at", [("paper", "start"), ("demo", "start"), ("demo", "confirm"), ("demo", "read")]
+)
+def test_late_window_records_closed_claim(monkeypatch, m, mode, late_at):
+    cutoff = m.close - 32  # 30-second lifetime plus the two-second margin
+    clock = Mock(return_value=cutoff if late_at == "start" else cutoff - 1)
+    monkeypatch.setattr(time, "time", clock)
+    api = Mock()
+    api.current.return_value = m
+    if late_at == "read":
+        api.preflight.side_effect = lambda *_: setattr(clock, "return_value", cutoff)
+
+    def confirm(_):
+        if late_at == "confirm":
+            clock.return_value = cutoff
+        return f"DEMO {m.ticker}"
+
+    prompt = Mock(side_effect=confirm)
+    monkeypatch.setattr(cli, "Client", lambda _: api)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", prompt)
+    monkeypatch.setattr(sys, "argv", ["specialk", "run", "--mode", mode])
+    assert cli.main() == 0
+
+    assert prompt.call_count == (late_at != "start")
+    assert api.preflight.call_count == (late_at == "read")
+    api.call.assert_not_called()
+    journal = Journal(cli.HOME / "journal.sqlite3")
+    try:
+        (saved,) = journal.rows(mode)
+        assert (saved["ticker"], saved["state"], saved["decision"], saved["orders"]) == (
+            m.ticker,
+            "closed",
+            "skip",
+            [],
+        )
+        with pytest.raises(ValueError, match="Duplicate"):
+            claim(journal, m, mode)
+    finally:
+        journal.db.close()
+
+
+@pytest.mark.parametrize("command", ["check", "status", "run"])
+def test_recovery_advice_is_scoped_to_signed_runs(monkeypatch, capsys, command):
+    monkeypatch.setattr(cli, "Client", Mock(side_effect=ValueError("Read unavailable")))
+    args = ["specialk", command, "--mode", "demo"]
+    if command == "status":
+        args.append("--sync")
+        journal = Journal(cli.HOME / "journal.sqlite3")
+        try:
+            journal.save({"mode": "demo", "ticker": "LOCAL", "state": "active"}, new=True)
+        finally:
+            journal.db.close()
+    monkeypatch.setattr(sys, "argv", args)
+
+    assert cli.main() == 1
+    error = capsys.readouterr().err
+    assert "Read unavailable" in error
+    assert ("specialk status --mode demo --sync" in error) == (command == "run")
 
 
 def test_no_orders_without_terminal(monkeypatch, m):

@@ -43,7 +43,7 @@ specialk status --sync
 Set `--limit` to 1–49 cents for paired bids or 1–99 cents for directional bids. Preview and run check these limits, quantity and cap before reading market data. Directional strategies skip bids above the limit. All three hold filled inventory to settlement. They are examples for experimentation. No strategy has a proven return.
 
 - **Size** — `--quantity` is whole contracts per side. `--cap` is total bid principal in cents per market, **excluding fees**. One-sided fills can lose their entire cost.
-- **Timing** — `--seconds` sets the order lifetime from 5 to 300 seconds. The first decision is immediate. `--markets 4` watches four windows in paper, including skips. A window too close to expiry is skipped.
+- **Timing** — `--seconds` sets the order lifetime from 5 to 300 seconds. The first decision is immediate. `--markets 4` watches four windows in paper, including skips. A window too close to expiry is recorded as a closed skip, including when time runs short during signed confirmation or account checks.
 - **Results** — `specialk status --sync` checks for finalized paper outcomes. Status lists the 20 most recently started runs first. Add `--json` to export all runs for that mode in the same order. Paper uses a strict ask crossing on sampled snapshots, assumes full size and reports gross cents. It does not model queues, fees, depth or missed price moves.
 - **Persistence** — each mode has a local lock and claims each ticker once, including strategy skips. The journal lives at `~/.specialk/journal.sqlite3`. Keep it private.
 

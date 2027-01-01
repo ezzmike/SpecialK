@@ -28,6 +28,8 @@ specialk run --mode demo --strategy paired --limit 35 --seconds 15
 specialk status --mode demo --sync
 ```
 
+At a window change, market discovery ignores closed rows returned by the open-market filter. It requires one active window and a complete page.
+
 Demo availability and liquidity vary. If no matching two-sided market exists, wait. Never switch to live to bypass a demo failure.
 
 ## Real funds
